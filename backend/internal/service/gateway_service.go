@@ -812,6 +812,12 @@ type UpstreamFailoverError struct {
 	ClientStatusCode         int
 	ClientMessage            string
 	StreamFailedFrame        *OpenAIStreamFailedFrame // 触发本次 failover 的流内 failed/error 帧；耗尽时用于错误透传规则匹配
+	// ConnectionResetBeforeOutput marks a connection reset/EOF observed after the
+	// upstream connection was established and before any byte reached the client.
+	// The request body is replayable, so it may be retried once on the same
+	// account over a fresh connection; the reset is not an account failure and
+	// must not trigger sticky-session escape or a schedule-result failure.
+	ConnectionResetBeforeOutput bool
 }
 
 func (e *UpstreamFailoverError) Error() string {
@@ -1668,6 +1674,16 @@ func mixedListingModelAllowed(groupPlatform, model string) bool {
 	return groupPlatform == PlatformGemini && isAntigravityGeminiModel(model)
 }
 
+func (s *GatewayService) listModelCatalogAccounts(ctx context.Context, groupID *int64) ([]Account, error) {
+	if groupID != nil {
+		return s.accountRepo.ListSchedulableByGroupID(ctx, *groupID)
+	}
+	if s.cfg.SimpleModeGroupIsolationEnabled() {
+		return s.accountRepo.ListSchedulableUngroupedByPlatforms(ctx, domain.ConcretePlatformIDs())
+	}
+	return s.accountRepo.ListSchedulable(ctx)
+}
+
 func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64, platform string) []string {
 	if s == nil || s.accountRepo == nil {
 		return nil
@@ -1683,14 +1699,7 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 	}
 	modelsListCacheMissTotal.Add(1)
 
-	var accounts []Account
-	var err error
-
-	if groupID != nil {
-		accounts, err = s.accountRepo.ListSchedulableByGroupID(ctx, *groupID)
-	} else {
-		accounts, err = s.accountRepo.ListSchedulable(ctx)
-	}
+	accounts, err := s.listModelCatalogAccounts(ctx, groupID)
 
 	if err != nil || len(accounts) == 0 {
 		return nil
@@ -1855,13 +1864,7 @@ func (s *GatewayService) GetSchedulablePlatforms(ctx context.Context, groupID *i
 		return platforms
 	}
 
-	var accounts []Account
-	var err error
-	if groupID != nil {
-		accounts, err = s.accountRepo.ListSchedulableByGroupID(ctx, *groupID)
-	} else {
-		accounts, err = s.accountRepo.ListSchedulable(ctx)
-	}
+	accounts, err := s.listModelCatalogAccounts(ctx, groupID)
 	if err != nil {
 		return platforms
 	}
