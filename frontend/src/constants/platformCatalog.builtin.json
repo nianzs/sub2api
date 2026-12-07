@@ -286,6 +286,35 @@
       }
     },
     {
+      "id": "ollama_cloud",
+      "display_name": "Ollama Cloud",
+      "gateway": "openai",
+      "cn_provider": false,
+      "multi_protocol": {
+        "default_mode": "ollama_legacy",
+        "default_api_protocol": "adaptive",
+        "routing": "by_inbound",
+        "modes": [
+          {
+            "mode": "ollama_legacy",
+            "base_urls": {
+              "anthropic": "https://ollama.com",
+              "chat_completions": "https://ollama.com/v1",
+              "responses": "https://ollama.com/v1"
+            }
+          },
+          {
+            "mode": "ollama_credits",
+            "base_urls": {
+              "anthropic": "https://ollama.com",
+              "chat_completions": "https://ollama.com/v1",
+              "responses": "https://ollama.com/v1"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "fish",
       "display_name": "Fish Audio",
       "gateway": "openai",
@@ -307,6 +336,7 @@
     "typesafe",
     "command_code",
     "cline",
+    "ollama_cloud",
     "fish"
   ]
 }

@@ -42,5 +42,6 @@ func TestForkPlatformConstraintsSupersetMigration(t *testing.T) {
 		}
 	}
 	sort.Strings(touching)
-	require.Equal(t, name, touching[len(touching)-1])
+	require.Contains(t, touching, name)
+	require.Equal(t, ollamaCloudMonitorProviderMigrationFile, touching[len(touching)-1])
 }
