@@ -34,6 +34,9 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	parsed *ParsedRequest,
 ) (*ForwardResult, error) {
 	startTime := time.Now()
+	if err := rejectGeminiAccountOnAnthropicChain(account); err != nil {
+		return nil, err
+	}
 
 	// 1. Parse Chat Completions request
 	var ccReq apicompat.ChatCompletionsRequest
@@ -86,6 +89,9 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	anthropicReq.Stream = true
 	reqStream := true
 
+	// 4. Enable top-level automatic prompt caching for Claude API-key upstreams
+	applyChatCompletionsAnthropicAutoCache(account, mappedModel, body, anthropicReq)
+
 	logger.L().Debug("gateway forward_as_chat_completions: model mapping applied",
 		zap.Int64("account_id", account.ID),
 		zap.String("original_model", originalModel),
@@ -120,6 +126,7 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	anthropicBody = enforceCacheControlLimit(anthropicBody)
 
 	var resp *http.Response
+	var upstreamReq *http.Request
 	var reasoningEffort *string
 	if isKiroDirectModeAccount(account) {
 		var group *Group
@@ -159,7 +166,6 @@ func (s *GatewayService) ForwardAsChatCompletions(
 		}
 
 		// 10. Build and send the request, recovering a concurrent token rotation once.
-		var upstreamReq *http.Request
 		var forwardedBody []byte
 		for retriedRotatedToken := false; ; {
 			upstreamCtx, releaseUpstreamCtx := detachStreamUpstreamContext(ctx, reqStream)
@@ -210,6 +216,10 @@ func (s *GatewayService) ForwardAsChatCompletions(
 			shouldDisable = s.rateLimitService.HandleUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, mappedModel)
 		}
 		if shouldDisable || s.shouldFailoverUpstreamError(resp.StatusCode) {
+			upstreamURL := ""
+			if upstreamReq != nil && upstreamReq.URL != nil {
+				upstreamURL = safeUpstreamURL(upstreamReq.URL.String())
+			}
 			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 				ProxyID:            opsUpstreamProxyID(account),
 				ProxyName:          opsUpstreamProxyName(account),
@@ -218,6 +228,7 @@ func (s *GatewayService) ForwardAsChatCompletions(
 				AccountName:        account.Name,
 				UpstreamStatusCode: resp.StatusCode,
 				UpstreamRequestID:  resp.Header.Get("x-request-id"),
+				UpstreamURL:        upstreamURL,
 				Kind:               "failover",
 				Message:            upstreamMsg,
 			})
@@ -234,7 +245,31 @@ func (s *GatewayService) ForwardAsChatCompletions(
 				return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
 			}
 		}
-		writeGatewayCCError(c, mapUpstreamStatusCode(resp.StatusCode), "server_error", upstreamMsg)
+		// Non-failover error: keep the upstream status in Ops, but do not leak
+		// upstream-only statuses or messages (for example 410 Gone from a
+		// migrated base URL) to the client. Configured passthrough rules win.
+		setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, "")
+		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			ProxyID:            opsUpstreamProxyID(account),
+			ProxyName:          opsUpstreamProxyName(account),
+			Platform:           account.Platform,
+			AccountID:          account.ID,
+			AccountName:        account.Name,
+			UpstreamStatusCode: resp.StatusCode,
+			UpstreamRequestID:  resp.Header.Get("x-request-id"),
+			Kind:               "http_error",
+			Message:            upstreamMsg,
+		})
+		if status, errType, errMsg, matched := applyErrorPassthroughRule(
+			c, account.Platform, resp.StatusCode, respBody,
+			http.StatusBadGateway, "server_error", "Upstream request failed",
+		); matched {
+			writeGatewayCCError(c, status, errType, errMsg)
+			return nil, fmt.Errorf("upstream error: %d (passthrough rule matched)", resp.StatusCode)
+		}
+
+		statusCode, message := mapCompatClientError(resp.StatusCode, upstreamMsg)
+		writeGatewayCCError(c, statusCode, "server_error", message)
 		return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
 	}
 

@@ -526,7 +526,7 @@ describe('admin UsageView request ID column visibility', () => {
     )
     expect(localStorage.setItem).toHaveBeenCalledWith(
       'usage-hidden-columns-version',
-      'upstream-request-id-hidden-by-default',
+      'username-hidden-by-default',
     )
   })
 
@@ -571,7 +571,7 @@ describe('admin UsageView request ID column visibility', () => {
     )
   })
 
-  it('shows username column by default and allows hiding it from column settings', async () => {
+  it('keeps username column hidden by default and allows enabling it from column settings', async () => {
     const wrapper = mount(UsageView, {
       global: {
         stubs: {
@@ -598,16 +598,16 @@ describe('admin UsageView request ID column visibility', () => {
     await wrapper.vm.$nextTick()
 
     const usageTable = wrapper.findComponent(UsageTableStub)
-    expect(usageTable.props('columns')).toEqual(
-      expect.arrayContaining([expect.objectContaining({ key: 'username', label: 'Username' })]),
+    expect(usageTable.props('columns')).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'username' })]),
     )
 
     await wrapper.get('button[title="admin.users.columnSettings"]').trigger('click')
     const usernameToggle = wrapper.get('[data-testid="usage-column-toggle-username"]')
     await usernameToggle.trigger('click')
 
-    expect(usageTable.props('columns')).not.toEqual(
-      expect.arrayContaining([expect.objectContaining({ key: 'username' })]),
+    expect(usageTable.props('columns')).toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'username', label: 'Username' })]),
     )
   })
 })
